@@ -30,7 +30,7 @@
         dc.l   INT_Null                 ; Unused (reserved)
         dc.l   INT_Null                 ; Spurious exception
         dc.l   INT_Null                 ; IRQ level 1
-        dc.l   INT_SerialR              ; IRQ level 2 (external interrupt: serial byte received)
+        dc.l   INT_SerialRx             ; IRQ level 2 (external interrupt: serial byte received)
         dc.l   INT_Null                 ; IRQ level 3
         dc.l   INT_HInterrupt           ; IRQ level 4 (horizontal retrace interrupt)
         dc.l   INT_Null                 ; IRQ level 5
