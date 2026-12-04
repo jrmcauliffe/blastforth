@@ -44,7 +44,7 @@ ROM_Start:
         include "forth/terminal.asm"            ; emit key accept
         include "forth/token.asm"               ; word
         include "forth/numberstrings.asm"       ; number . .hex
-        include "forth/dictionary.asm"          ; find
+        include "forth/dictionary.asm"          ; find create , c, align aligned allot
         include "forth/interpreter.asm"         ; abort interpret quit
 
 ; Last rom dictionary pointer

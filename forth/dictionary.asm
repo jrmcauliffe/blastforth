@@ -1,7 +1,7 @@
 ;==============================================================
 ; DICTIONARY
 ;==============================================================
-; Dictionary search.
+; Dictionary search, headers and data space.
 ;==============================================================
 
 ; Find: Find a word in the dictionary from its counted string
@@ -42,3 +42,92 @@
         NEXT                            ; Leave
 +       movea.w d2, a1                  ; Refill current word pointer
         bra.s --                        ; Jump to next
+
+; create: build a header for a new word in the RAM dictionary.
+; Run time of the new word: jsr DOVAR pushes its body address.
+; Layout written at here (same as the HEADER macro):
+;   link       dc.w  old latest
+;   flags+len  dc.b  0 | length          (create leaves it visible)
+;   name       length bytes, as typed (find is exact-match)
+;   pad        0-1 byte, so the code field is even
+;   code field $4EB8, DOVAR              (jsr abs.w DOVAR, 4 bytes)
+;   body       starts at xt+4 = new here
+; Registers:
+;   a0 = read pointer into the counted string
+;   a1 = write pointer, starts at here
+;   d0 = name length, then scratch
+;   d1 = address of the new header (becomes latest)
+        DEFCODE "create", CREATE, 0     ; ( -- )
+
+        ; 1. Get the name
+        move.w d7, -(a6)                ; Save the caller's TOS (restored in step 8)
+        moveq #$20, d7                  ; Make space delimiter
+        bsr ParseWord                   ; d7 = WORD_BUF, a counted string
+        movea.w d7, a0                  ; Sign extended word buffer from TOS
+        moveq #0, d0                    ; Zero out d0
+        move.b (a0), d0                 ; Length byte of counted string
+        beq.s CreateFail                ; 0 length string?
+        cmpi.w #31, d0                  ; > 31?
+        bhi.s CreateFail                ; Too large
+        ; 2. Align here
+        move.w var_here, d1             ; Move here to d1
+        addq.w #1, d1                   ; + 1 to round up
+        andi.w #$FFFE, d1               ; Clear bit 0: even header to align
+        movea.w d1, a1                  ; a1 = writepointer
+        ; 3. Link cell
+        move.w var_latest, (a1)+        ; Link to previous newest header
+        ; 4. Flags+len byte and name
+-       move.b (a0)+, (a1)+             ; copy length and string into header
+        dbra d0, -                      ; continue for entire length
+        ; 5. Align the code field
+        move.w a1, d0                   ; Copy current pointer
+        addq.w #1, d0                   ; + 1 to round up
+        andi.w #$FFFE, d0               ; Clear bit 0: even code field to align
+        movea.w d0, a1                  ; Copy and sign extend back to a1
+        ; 6. Code field
+        move.w #op_jsr_absw, (a1)+      ; jsr abs.w opcode
+        move.w #DOVAR, (a1)+            ; jsr target: DOVAR
+        ; 7. Update the system variables
+        move.w a1, var_here             ; var_here   = a1 (first body byte = xt+4)
+        move.w d1, var_latest           ; var_latest = d1
+        ; 8. Restore caller's TOS
+        move.w (a6)+, d7                ; Refill TOS
+        NEXT
+
+CreateFail:
+        lea CreateFailMsg, a1           ; " name?"
+        jsr SerialPutString             ; In: a1 = zero-terminated string. Uses d0
+        jmp ABORT
+
+CreateFailMsg:
+        dc.b " name?", 0                ; Zero-terminated for SerialPutString
+        align 2                         ; Keep whatever follows even
+
+        DEFCODE ",", COMMA, 0           ; ( x -- )
+        movea.w var_here, a1            ; Move here to a1
+        move.w d7, (a1)+                ; TOS to here
+        move.w a1, var_here             ; update here
+        move.w (a6)+, d7                ; Refill TOS
+        NEXT
+
+        DEFCODE "c,", CCOMMA, 0         ; ( char -- )
+        movea.w var_here, a1            ; Move here to a1
+        move.b d7, (a1)+                ; TOS to here
+        move.w a1, var_here             ; update here
+        move.w (a6)+, d7                ; Refill TOS
+        NEXT
+
+        DEFCODE "align", ALIGN, 0       ; ( -- )
+        addq.w #1, var_here             ; +1 to round up
+        andi.w #$FFFE, var_here         ; Clear bit 0: align here
+        NEXT
+
+        DEFCODE "aligned", ALIGNED, 0   ; ( addr -- a-addr )
+        addq.w #1, d7                   ; + 1 to round up
+        andi.w #$FFFE, d7               ; Clear bit 0: even
+        NEXT
+
+        DEFCODE "allot", ALLOT, 0       ; ( n -- )
+        add.w d7, var_here              ; Advance here by n
+        move.w (a6)+, d7                ; Refill TOS
+        NEXT

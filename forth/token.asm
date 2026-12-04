@@ -3,8 +3,11 @@
 ;==============================================================
 ; word: split the TIB into blank-delimited words.
 ;==============================================================
-
         DEFCODE "word", WORD, 0         ; ( char -- c-addr )
+        bsr ParseWord                   ; TOS goes in as the delimiter, comes out as c-addr
+        NEXT
+
+ParseWord:
         lea TIB_START, a0               ; a0 = TIB start
         move.w var_toin, d1             ; d1 = >in
         adda.w d1, a0                   ; a0 = read pointer, TIB + >in
@@ -32,7 +35,7 @@
         sub.w  #TIB_START&$FFFF, d1     ; >in = read pointer - TIB
         move.w d1, var_toin
         move.w #WORD_BUF&$FFFF, d7      ; TOS = c-addr of the counted string
-        NEXT
+        rts
 
 ; WordIsDelim: is d0 a delimiter for word?
 ; In: d0.b = character, d7.b = delimiter. Out: Z = 1 if delimiter.

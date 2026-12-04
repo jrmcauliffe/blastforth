@@ -77,6 +77,8 @@ Flags+len byte:
 
 Names: Forth word names are lowercase (`emit`, `dup`). `FIND` compares names exactly, byte for byte: `EMIT` does not find `emit`. In the assembly source each word also has an uppercase asl label for its code field (`EMIT`, `DUP`), used when writing threads by hand. The label is never stored in ROM; it differs from the name where the name is not a valid asl symbol (`!` → `STORE`, `1+` → `ONEPLUS`). asl symbols are case-insensitive, so the uppercase is a readability convention only.
 
+Alignment: the 68000 takes an address error on a word access at an odd address, so headers, code fields and cells must be even. `create` and `:` round `HERE` up to even before writing a header, so a new definition is always safe. `,` does not align: it stays a single store, as in standard Forth. After byte data (`c,`, an odd `allot`), the user writes `align` (round `HERE` up to even) before the next `,`; forgetting it gives an address error, which recovers through `abort`. Planned with `,`: `c,`, `align`, `aligned` and `allot`.
+
 ## Input
 
 Serial on controller port 2 at 4800 baud, driven from the e4thcom terminal (see the README). The setup follows [rhargreaves/mega-drive-serial-port](https://github.com/rhargreaves/mega-drive-serial-port) v0.3.0, known to work on hardware: S-Ctrl `$38`, then port 2 control `$7F`, then VDP register `$0B` = `$08` (external interrupt), then SR mask 1. Receive is interrupt-driven: S-Ctrl RINT raises IRQ 2, whose handler reads RxData and stores the byte in a ring buffer. `SerialGetc` sleeps in `stop #$2100` while the buffer is empty; it masks interrupts around the empty check so a byte arriving just before the `stop` still wakes it.
@@ -152,7 +154,15 @@ Interfaces (classic, as in jonesforth and most texts):
 
 ### Constants and variables
 
-A constant's code field is `jsr DOCON`, followed by one `dc.w` cell holding its value, the same shape as a colon word. `DOCON` pops the address `jsr` pushed and pushes the cell stored there. A variable is a constant whose value is its RAM address, so system variables in ROM need no RAM header. Step 5's `constant` and `variable` reuse `DOCON`.
+A constant's code field is `jsr DOCON`, followed by one `dc.w` cell holding its value, the same shape as a colon word. `DOCON` pops the address `jsr` pushed and pushes the cell stored there. The system variables in ROM are constants whose value is their RAM address, so they need no RAM header. Step 5's `constant` reuses `DOCON`.
+
+Words made by `create` (and `variable`, which is `create` plus one cell) use a separate code field routine, `DOVAR`: `jsr DOVAR`, then the body. `DOVAR` pops the address `jsr` pushed and pushes that address itself, the body's address. The other option, `jsr DOCON` plus a cell holding the body address, was rejected:
+
+- Space: `DOVAR` is 10 bytes of ROM once; the extra cell would cost 2 bytes of the RAM dictionary per created word (break-even at 5 words).
+- Speed: 40 cycles including `NEXT`, against 44 (`move.w a0,d7` instead of `move.w (a0),d7`).
+- `>body` is xt+4 for every created word, the same offset as a constant's value, and `does>` only has to repoint the 4-byte `jsr` code field.
+
+Costs accepted: two variable mechanisms (ROM system variables on `DOCON`, user variables on `DOVAR`), and a created word's data must follow its header (no indirection to data elsewhere).
 
 System variables (cells, top of RAM, see "Memory map"):
 

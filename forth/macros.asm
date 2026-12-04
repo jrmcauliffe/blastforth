@@ -20,6 +20,8 @@ NEXT macro
 f_immediate                             equ $80         ; Bit 7: runs even while compiling
 f_hidden                                equ $40         ; Bit 6: being defined, FIND skips it
 
+op_jsr_absw                             equ $4EB8       ; JSR abs.w: %0100111010 111 000 (mode 7, reg 0)
+
 ; Assembly-time only: address of the newest header so far. Each HEADER
 ; links to it, then becomes it. 0 ends the chain (no header can be at $0000,
 ; the vector table).
