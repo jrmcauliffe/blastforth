@@ -22,6 +22,7 @@ var_state               equ $FFFFFF04    ; 0 = interpreting, else compiling
 var_base                equ $FFFFFF06    ; Number base for number and .
 var_toin                equ $FFFFFF08    ; >in: parse offset into the TIB
 var_ntib                equ $FFFFFF0A    ; #tib: characters in the TIB
+var_csp                 equ $FFFFFF0C    ; Data stack pointer (low word) saved by :, checked by ;
 
 TIB_START               equ $FFFFF900    ; Terminal input buffer, 128 bytes
 WORD_BUF                equ $FFFFF980    ; Word Buffer

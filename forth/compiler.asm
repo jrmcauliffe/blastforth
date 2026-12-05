@@ -8,6 +8,9 @@
 ; threading), so compiling a word is storing its xt with ,.
 ; ' and postpone share interpret's unknown-word exit,
 ; InterpretUnknown (forth/interpreter.asm).
+; Checks: compile-only words start with ?comp; : saves the
+; data stack pointer in var_csp and ; compares it, catching an
+; unresolved or extra control structure item.
 ;==============================================================
 
         DEFCODE "[", LBRACKET, f_immediate      ; ( -- )
@@ -22,10 +25,30 @@
         lea DOCOL, a2                           ; Code field: jsr DOCOL
         moveq #f_hidden, d3                     ; Set hidden flag initially
         bsr MakeHeader                          ; Create the header
+        move.w a6, var_csp                      ; Save data stack pointer (low word) for ;'s depth check
         move.w #-1, var_state                   ; Set state to compiling (True)
         NEXT
 
-        DEFCODE ";", SEMICOLON, f_immediate     ; ( -- )
+        DEFCODE "?comp", QCOMP, 0               ; ( -- ) not compiling: " compile only" and abort
+        tst.w var_state                         ; state = 0: interpreting?
+        beq.s QCompFail                         ; Yes: complain and abort
+        NEXT
+
+QCompFail:
+        lea QCompFailMsg, a1                    ; " compile only"
+        jsr SerialPutString                     ; In: a1 = zero-terminated string. Uses d0
+        jmp ABORT
+
+QCompFailMsg:
+        dc.b " compile only", 0                 ; Zero-terminated for SerialPutString
+        align 2                                 ; Keep the next header even
+
+        DEFCODE ";", SEMICOLON, f_immediate     ; ( -- ) checks state and depth, then ends the definition
+        tst.w var_state                         ; state = 0: interpreting?
+        beq.s QCompFail                         ; Yes: " compile only" and abort
+        move.w a6, d0                           ; d0 = data stack pointer (low word)
+        cmp.w var_csp, d0                       ; Same depth as at :?
+        bne.s SemicolonUnbalanced               ; No: an orig/dest left over or one too many consumed
         movea.w var_dp, a1                      ; a1 = here
         move.w #EXIT, (a1)+                     ; Compile exit to the thread's last cell
         move.w a1, var_dp                       ; Set here to next cell
@@ -33,6 +56,15 @@
         andi.b #~f_hidden, 2(a0)                ; Clear only f_hidden ($BF mask): word becomes findable
         clr.w var_state                         ; Set state back to interpreting (False)
         NEXT
+
+SemicolonUnbalanced:
+        lea SemicolonUnbalancedMsg, a1          ; " unbalanced?"
+        jsr SerialPutString                     ; In: a1 = zero-terminated string. Uses d0
+        jmp ABORT                               ; f_hidden still set: abort removes the definition
+
+SemicolonUnbalancedMsg:
+        dc.b " unbalanced?", 0                  ; Zero-terminated for SerialPutString
+        align 2                                 ; Keep the next header even
 
         DEFCODE "immediate", IMMEDIATE, 0       ; ( -- )
         movea.w var_latest, a0                  ; Load header of word just defined
@@ -45,10 +77,12 @@
         dc.w EXIT                               ; Found: leave xt
 
         DEFWORD "literal", LITERAL, f_immediate ; ( x -- ) compile lit x; at run time ( -- x )
+        dc.w QCOMP                              ; Compile only
         dc.w LIT, LIT, COMMA, COMMA             ; Append lit's xt, then x
         dc.w EXIT
 
         DEFWORD "[']", BRACKETTICK, f_immediate ; ( "name" -- ) compile lit xt; at run time ( -- xt )
+        dc.w QCOMP                              ; Compile only, checked before ' consumes the name
         dc.w TICK, LITERAL                      ; Look up the next word, compile its xt as a literal
         dc.w EXIT
 
@@ -56,6 +90,7 @@
         jmp COMMA                               ; An xt is one cell: same as ,
 
         DEFWORD "postpone", POSTPONE, f_immediate ; ( "name" -- ) unknown: name ? and abort
+        dc.w QCOMP                              ; Compile only
         dc.w LIT, $20, WORD, FIND               ; ( xt 1 | xt -1 | c-addr 0 ) parse and look up
         dc.w QDUP, ZBRANCH, InterpretUnknown    ; ( xt f | c-addr ) not found: name ? and abort
         dc.w ZEROLESS, ZBRANCH, +               ; ( xt ) immediate (f = 1): compile it as is

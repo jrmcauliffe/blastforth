@@ -125,7 +125,7 @@ Common words are machine code, not only a minimal eForth-style core: most of the
 | Memory | `@` `!` `c@` `c!` `+!` `cmove` `fill` |
 | I/O | `emit` `key` `type` `.` `.hex` `(.")` |
 | Outer interpreter | `accept` `word` `find` `number` `count` `depth` `abort` `rp0!` |
-| Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` `compile,` |
+| Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` `compile,` `?comp` |
 
 Division is symmetric (truncates toward zero), as the 68000's `divs` does: `-7 2 /mod` gives remainder `-1`, quotient `-3`. Forth 2012 allows symmetric or floored; standard `fm/mod` (floored) and `sm/rem` (symmetric) can be added later for code that needs a specific one.
 
@@ -161,8 +161,8 @@ Interfaces (classic, as in jonesforth and most texts):
 `create` and `:` share `MakeHeader` (`forth/dictionary.asm`): parse a name with `ParseWord`, round `here` up to even, write link, flags+len, name, pad and a 4-byte code field `jsr abs.w <target>` (`$4EB8`, target). Callers pass the code field target in `a2` and the flags in `d3`; `d7` is preserved. The flags are ORed into `WORD_BUF`'s length byte before the copy, so that byte is changed in passing. A name of 0 characters (end of line) or more than 31 (does not fit bits 4-0) prints ` name?` and `abort`s.
 
 - `create` `( -- )`: target `DOVAR`, no flags.
-- `:` `( -- )`: target `DOCOL`, `f_hidden`, then `state` = -1.
-- `;` `( -- )`, immediate: compile `exit`, clear `f_hidden` in `latest`'s flags+len byte, `state` = 0.
+- `:` `( -- )`: target `DOCOL`, `f_hidden`, saves the data stack pointer in `csp` (see "Checks"), then `state` = -1.
+- `;` `( -- )`, immediate: run the checks below, then compile `exit`, clear `f_hidden` in `latest`'s flags+len byte, `state` = 0.
 - `immediate` `( -- )`: set `f_immediate` in `latest`'s flags+len byte.
 - `[` (immediate) and `]` set `state` to 0 and -1. -1 keeps `state @` a proper true flag.
 - `here` `( -- addr )` pushes the next free dictionary byte, the value of `dp` (see "Constants and variables").
@@ -176,11 +176,18 @@ Words that compile other words (`forth/compiler.asm`). An xt is one cell, so com
 - `compile,` `( xt -- )`: append an xt to the current definition. A primitive whose code field is `jmp COMMA`: `,` does the work and its `NEXT` continues the caller's thread. Not immediate: it is compiled into compiling words and runs when they run. `interpret` uses `,` directly, saving the `jmp` per compiled word.
 - `postpone` `( "name" -- )`, immediate: delay the next word's compile-time behaviour to when the current definition runs. For a normal word (`find` flag -1), compile `lit xt compile,`; for an immediate word (flag 1), compile its xt. Unknown: name ` ?` and `abort`.
 
-`literal`, `[']` and the control structures below write at `here` even while interpreting, where they compile into no definition and only advance `here`. Forth 2012 leaves their interpretation semantics undefined (see "Still open").
+`literal`, `[']`, `postpone`, `;` and the control structures below are compile-only (see "Checks").
+
+### Checks
+
+Two cheap checks, both ending in `abort`, which also removes the unfinished definition (see "Failed definitions"):
+
+- **Compile only.** `?comp` `( -- )` prints ` compile only` and `abort`s when `state` is 0. Each compile-only ROM colon word starts with it (one cell); `;` does the same test inline. Without it, a compile-only word typed while interpreting would write at `here` into no definition (Forth 2012 leaves this undefined). `'` and `compile,` stay usable while interpreting (`[ ' dup compile, ]`).
+- **Control structure balance.** `:` saves the low word of `a6` in `csp` (`$FFFF0C`, no Forth word), and `;` compares: a different data stack depth prints ` unbalanced?` and `abort`s. Catches a missing or extra `then`/`until`/`repeat` and anything else left on or taken off the stack while compiling (`: x [ 1 ] ;`). Not caught: a swapped kind of the same size (`begin ... then`); fig-Forth's pair tags would, but break definitions that reorder the control-flow stack with `swap`. The check runs at `;` only, so a stray `then` has already stored `here` at a bad address by then.
 
 ### Control structures
 
-Planned for step 6. `if`, `else`, `then`, `begin`, `until`, `again`, `while` and `repeat` are immediate ROM colon definitions (`DEFWORD`, `f_immediate`). They compile `branch` and `0branch` with absolute targets (see "Primitives"), so a target is just a `here` value. The data stack doubles as the control-flow stack while compiling, as Forth 2012 allows: a forward branch leaves an *orig*, the address of its still-empty target cell; a backward branch target leaves a *dest*, the `here` value at the loop start. The standard stack notation for these is `( C: ... )`.
+Planned for step 6. `if`, `else`, `then`, `begin`, `until`, `again`, `while` and `repeat` are immediate ROM colon definitions (`DEFWORD`, `f_immediate`), each starting with `?comp`. They compile `branch` and `0branch` with absolute targets (see "Primitives"), so a target is just a `here` value. The data stack doubles as the control-flow stack while compiling, as Forth 2012 allows: a forward branch leaves an *orig*, the address of its still-empty target cell; a backward branch target leaves a *dest*, the `here` value at the loop start. The standard stack notation for these is `( C: ... )`.
 
 | Word | Control-flow stack | Compiles / does |
 |---|---|---|
@@ -225,6 +232,7 @@ System variables (cells, top of RAM, see "Memory map"):
 | `$FFFF06` | `base` | 10 |
 | `$FFFF08` | `>in` | 0 |
 | `$FFFF0A` | `#tib` | 0 |
+| `$FFFF0C` | `csp` (no Forth word) | not set; `:` writes it |
 
 `tib` is a constant: `$F900` (`$FFF900`).
 
@@ -251,9 +259,4 @@ Example: `1 0 /mod` prints `divide by 0 pc 0600`, and `$4afc $8000 ! $8000 execu
   - give `interpret` and the internal callers (`ParseWord`) a private buffer, leaving `WORD_BUF` to user calls of `word`;
   - add `parse-name` ( -- c-addr u ), which returns the name in place in the TIB, valid until the next line, and have `find` (or a `find-name`) take c-addr u, so names are not copied at all.
 - **No dictionary-full check.** Nothing stops `here` growing past `$FFF8FF` into the TIB (`$FFF900`) and the `WORD` buffer. Options: check in `MakeHeader` only (cheap, but `,`, `c,` and `allot` can still overrun), check in every word that advances `here`, or accept the risk.
-- **No control structure checking.** A mismatched structure is not detected. `then` without `if` stores `here` at whatever address is on the stack (writing into RAM, or nowhere in ROM); a missing `then` leaves an orig on the stack and a branch to address 0. `quit`'s ` stack?` only catches underflow, after the line. Options, with the cost:
-  - none, as in jonesforth: no cost, mistakes corrupt silently;
-  - check depth at `;`: `:` saves `depth` in a variable, `;` compares and prints ` unbalanced?` and `abort`s (rolling back the definition). Cheap; catches a missing or extra `then`/`until`, not a swapped kind (`begin ... then`);
-  - fig-Forth pair tags: each orig/dest is two cells (address and a kind number), checked by `?pairs`. Catches swapped kinds, but code that reorders the control-flow stack with plain `swap` (portable `while` definitions do) breaks.
-- **Compile-only words while interpreting.** `if`, `literal`, `[']` and the other compiling words write at `here` when typed outside a definition, and nothing reports it. Options: leave it (Forth 2012 calls it undefined), or a `?comp` check in each (`state @ 0=` prints ` compile only` and `abort`s), costing a few cells per word.
 - **Counted loops.** `do`, `?do`, `loop`, `+loop`, `i`, `j`, `leave`, `unloop` need runtime primitives (`(do)`, `(loop)`, `(+loop)`) in machine code for speed, with index and limit on the return stack. To decide: how `leave` finds the loop's exit (a chain of forward references resolved by `loop`, or `(do)` pushing the exit address as a third return-stack item), and whether to keep limit and index as given or biased (`$8000` offset trick, so `(loop)` and `(+loop)` test the boundary crossing with one overflow check).

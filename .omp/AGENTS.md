@@ -3,6 +3,13 @@
 A Forth system that runs on the Sega Mega Drive / Genesis, written in Motorola 68000 assembly.
 `blastforth.asm` builds the Forth kernel ROM, built up step by step per `docs/implementation-plan.md` (steps 1-5 done: a REPL over serial on port 2 that compiles colon definitions; next is step 6, growing the system in Forth). It only includes the source files: `md/` holds the Mega Drive hardware code (vectors, ROM header, VDP, boot, serial, interrupts), `forth/` the kernel (memory map, macros, inner interpreter, words grouped by topic, compiler, outer interpreter). `hello.asm` is the original Hello World reference: vector table, ROM header, VDP init, palette, font tiles, main loop.
 
+## Working with the user (read first)
+
+This is a learning exercise for the user. Both rules are standing orders, repeated several times; never break them:
+
+- **Never commit or push**, not even when a step is finished. The user commits.
+- **The user writes the implementation.** Do not edit source (`*.asm`, `forth/`, `md/`) to implement a step or word, even when asked "what's next" or after a design decision. Explain, discuss the design, review the user's code, point at bugs, suggest approaches or snippets in chat, build and test when asked. Write code into files only when the user explicitly asks for that specific change.
+
 ## Toolchain
 
 - Assembler: `asl` (Macro Assembler AS), `/usr/local/bin/asl`. Source uses `cpu 68000`, `SUPMODE ON`, `PADDING OFF`.

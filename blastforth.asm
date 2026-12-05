@@ -45,7 +45,7 @@ ROM_Start:
         include "forth/token.asm"               ; word
         include "forth/numberstrings.asm"       ; number . .hex
         include "forth/dictionary.asm"          ; find create , c, align aligned allot
-        include "forth/compiler.asm"            ; [ ] : ; immediate ' literal ['] compile, postpone
+        include "forth/compiler.asm"            ; [ ] : ?comp ; immediate ' literal ['] compile, postpone
         include "forth/interpreter.asm"         ; abort interpret quit
 
 ; Last rom dictionary pointer
