@@ -25,12 +25,14 @@
         dc.w ZBRANCH, +                         ; No: execute it
         dc.w COMMA, BRANCH, -                   ; Yes: compile its xt, next word
 +       dc.w EXECUTE, BRANCH, -                 ; Execute it (immediate, or interpreting)
-+       dc.w NUMBER, ZBRANCH, ++                ; ( n | c-addr ) not a number: unknown
++       dc.w NUMBER, ZBRANCH, InterpretUnknown  ; ( n | c-addr ) not a number: unknown
         dc.w STATE, FETCH, ZBRANCH, -           ; Interpreting: leave n, next word
-        dc.w LIT, LIT, COMMA, COMMA             ; Compiling: append lit's xt, then n
+        dc.w LITERAL                            ; Compiling: append lit n
         dc.w BRANCH, -                          ; Next word
 +       dc.w DROP, EXIT                         ; Drop the empty c-addr; line done
-+       dc.w COUNT, TYPE                        ; Print the unknown word
+; Unknown word: ( c-addr -- ), never returns. Also the not-found exit of ' and postpone.
+InterpretUnknown:
+        dc.w COUNT, TYPE                        ; Print the unknown word
         dc.w LIT, ' ', EMIT, LIT, '?', EMIT     ; then " ?"
         dc.w ABORT                              ; Empty the stacks, back to quit
 

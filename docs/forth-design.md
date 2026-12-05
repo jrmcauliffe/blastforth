@@ -125,7 +125,7 @@ Common words are machine code, not only a minimal eForth-style core: most of the
 | Memory | `@` `!` `c@` `c!` `+!` `cmove` `fill` |
 | I/O | `emit` `key` `type` `.` `.hex` `(.")` |
 | Outer interpreter | `accept` `word` `find` `number` `count` `depth` `abort` `rp0!` |
-| Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` |
+| Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` `compile,` |
 
 Division is symmetric (truncates toward zero), as the 68000's `divs` does: `-7 2 /mod` gives remainder `-1`, quotient `-3`. Forth 2012 allows symmetric or floored; standard `fm/mod` (floored) and `sm/rem` (symmetric) can be added later for code that needs a specific one.
 
@@ -156,7 +156,7 @@ Interfaces (classic, as in jonesforth and most texts):
 
 ### Compiler
 
-`interpret` checks `state` for each word. A found word is compiled (its xt appended with `,`) when it is not immediate and `state` is true (`0< state @ and` on `find`'s flag), otherwise executed. A number is left on the stack while interpreting, and compiled as `lit` then the number while compiling.
+`interpret` checks `state` for each word. A found word is compiled (its xt appended with `,`) when it is not immediate and `state` is true (`0< state @ and` on `find`'s flag), otherwise executed. A number is left on the stack while interpreting, and compiled with `literal` (`lit` then the number) while compiling. An unknown word ends at `InterpretUnknown`, the tail of `interpret`'s thread: print the name and ` ?`, then `abort`. `'` and `postpone` branch to the same tail when `find` fails.
 
 `create` and `:` share `MakeHeader` (`forth/dictionary.asm`): parse a name with `ParseWord`, round `here` up to even, write link, flags+len, name, pad and a 4-byte code field `jsr abs.w <target>` (`$4EB8`, target). Callers pass the code field target in `a2` and the flags in `d3`; `d7` is preserved. The flags are ORed into `WORD_BUF`'s length byte before the copy, so that byte is changed in passing. A name of 0 characters (end of line) or more than 31 (does not fit bits 4-0) prints ` name?` and `abort`s.
 
@@ -167,6 +167,35 @@ Interfaces (classic, as in jonesforth and most texts):
 - `[` (immediate) and `]` set `state` to 0 and -1. -1 keeps `state @` a proper true flag.
 - `here` `( -- addr )` pushes the next free dictionary byte, the value of `dp` (see "Constants and variables").
 - `,` `( x -- )` and `c,` `( char -- )` store at `here` and advance it; `allot` `( n -- )` adds n; `align` rounds `here` up to even and `aligned` `( addr -- a-addr )` rounds an address (see "Alignment").
+
+Words that compile other words (`forth/compiler.asm`). An xt is one cell, so compiling a word means storing its xt.
+
+- `'` `( "name" -- xt )`: parse a name with `word`, look it up with `find`, leave its xt. Unknown: name ` ?` and `abort`.
+- `literal` `( x -- )`, immediate: compile `lit x`; at run time the definition pushes x `( -- x )`. `interpret` compiles numbers with it.
+- `[']` `( "name" -- )`, immediate: `'` then `literal`; at run time the definition pushes the xt `( -- xt )`.
+- `compile,` `( xt -- )`: append an xt to the current definition. A primitive whose code field is `jmp COMMA`: `,` does the work and its `NEXT` continues the caller's thread. Not immediate: it is compiled into compiling words and runs when they run. `interpret` uses `,` directly, saving the `jmp` per compiled word.
+- `postpone` `( "name" -- )`, immediate: delay the next word's compile-time behaviour to when the current definition runs. For a normal word (`find` flag -1), compile `lit xt compile,`; for an immediate word (flag 1), compile its xt. Unknown: name ` ?` and `abort`.
+
+`literal`, `[']` and the control structures below write at `here` even while interpreting, where they compile into no definition and only advance `here`. Forth 2012 leaves their interpretation semantics undefined (see "Still open").
+
+### Control structures
+
+Planned for step 6. `if`, `else`, `then`, `begin`, `until`, `again`, `while` and `repeat` are immediate ROM colon definitions (`DEFWORD`, `f_immediate`). They compile `branch` and `0branch` with absolute targets (see "Primitives"), so a target is just a `here` value. The data stack doubles as the control-flow stack while compiling, as Forth 2012 allows: a forward branch leaves an *orig*, the address of its still-empty target cell; a backward branch target leaves a *dest*, the `here` value at the loop start. The standard stack notation for these is `( C: ... )`.
+
+| Word | Control-flow stack | Compiles / does |
+|---|---|---|
+| `if` | `( C: -- orig )` | `0branch` and an empty target cell; orig = that cell's address |
+| `else` | `( C: orig1 -- orig2 )` | `branch` and an empty target cell (orig2), then resolve orig1 to `here`, just after it |
+| `then` | `( C: orig -- )` | resolve: store `here` in orig's cell |
+| `begin` | `( C: -- dest )` | nothing; dest = `here` |
+| `until` | `( C: dest -- )` | `0branch dest` |
+| `again` | `( C: dest -- )` | `branch dest` |
+| `while` | `( C: dest -- orig dest )` | as `if`, then swap so dest stays on top |
+| `repeat` | `( C: orig dest -- )` | as `again`, then resolve orig like `then` |
+
+Example: `: abs dup 0< if negate then ;` compiles `dup 0< 0branch L negate` and then, at `L`, `exit`. `0branch` falls through to `negate` when the number is negative, and jumps over it to `L` otherwise.
+
+In ROM threads the compiled xts are pushed with `LIT` (`dc.w LIT, ZBRANCH, COMPILECOMMA`), not `postpone`, which parses its name from the input. Counted loops (`do`, `loop`, ...) need runtime primitives and are designed separately (see "Still open").
 
 ### Failed definitions
 
@@ -217,8 +246,14 @@ Example: `1 0 /mod` prints `divide by 0 pc 0600`, and `$4afc $8000 ! $8000 execu
 
 ## Still open
 
-- **`word`'s buffer is shared with the interpreter.** `word` always returns `WORD_BUF`, and `interpret` parses every following word into that same buffer, so a string from `word` is valid only until the interpreter parses the next word. Typed at the REPL, `32 word [ find .` searches for `find`, not `[`. Inside one definition (`create`, `:`, a future `'`) the name is used before anything else parses, so it works. Forth 2012 allows this (3.3.3.6: later uses of `WORD` may overwrite its region), but it surprises interactive testing. Options:
+- **`word`'s buffer is shared with the interpreter.** `word` always returns `WORD_BUF`, and `interpret` parses every following word into that same buffer, so a string from `word` is valid only until the interpreter parses the next word. Typed at the REPL, `32 word [ find .` searches for `find`, not `[`. Inside one word (`create`, `:`, `'`, `postpone`) the name is used before anything else parses, so it works. Forth 2012 allows this (3.3.3.6: later uses of `WORD` may overwrite its region), but it surprises interactive testing. Options:
   - keep it, and document it;
   - give `interpret` and the internal callers (`ParseWord`) a private buffer, leaving `WORD_BUF` to user calls of `word`;
   - add `parse-name` ( -- c-addr u ), which returns the name in place in the TIB, valid until the next line, and have `find` (or a `find-name`) take c-addr u, so names are not copied at all.
 - **No dictionary-full check.** Nothing stops `here` growing past `$FFF8FF` into the TIB (`$FFF900`) and the `WORD` buffer. Options: check in `MakeHeader` only (cheap, but `,`, `c,` and `allot` can still overrun), check in every word that advances `here`, or accept the risk.
+- **No control structure checking.** A mismatched structure is not detected. `then` without `if` stores `here` at whatever address is on the stack (writing into RAM, or nowhere in ROM); a missing `then` leaves an orig on the stack and a branch to address 0. `quit`'s ` stack?` only catches underflow, after the line. Options, with the cost:
+  - none, as in jonesforth: no cost, mistakes corrupt silently;
+  - check depth at `;`: `:` saves `depth` in a variable, `;` compares and prints ` unbalanced?` and `abort`s (rolling back the definition). Cheap; catches a missing or extra `then`/`until`, not a swapped kind (`begin ... then`);
+  - fig-Forth pair tags: each orig/dest is two cells (address and a kind number), checked by `?pairs`. Catches swapped kinds, but code that reorders the control-flow stack with plain `swap` (portable `while` definitions do) breaks.
+- **Compile-only words while interpreting.** `if`, `literal`, `[']` and the other compiling words write at `here` when typed outside a definition, and nothing reports it. Options: leave it (Forth 2012 calls it undefined), or a `?comp` check in each (`state @ 0=` prints ` compile only` and `abort`s), costing a few cells per word.
+- **Counted loops.** `do`, `?do`, `loop`, `+loop`, `i`, `j`, `leave`, `unloop` need runtime primitives (`(do)`, `(loop)`, `(+loop)`) in machine code for speed, with index and limit on the return stack. To decide: how `leave` finds the loop's exit (a chain of forward references resolved by `loop`, or `(do)` pushing the exit address as a third return-stack item), and whether to keep limit and index as given or biased (`$8000` offset trick, so `(loop)` and `(+loop)` test the boundary crossing with one overflow check).
