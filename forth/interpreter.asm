@@ -5,19 +5,30 @@
 ; docs/forth-design.md.
 ;==============================================================
 
-; abort: Empty data stack and return to interpreting, then call quit
-        DEFCODE "abort", ABORT, 0       ; ( i*x -- )
-        movea.l #DS_START, a6           ; Empty data stack
-        clr.w var_state                 ; Back to interpret mode
-        jmp QUIT                        ; Enter quit. no NEXT required
+; abort: Empty data stack and return to interpreting (rollback if compiling), then call quit
+        DEFCODE "abort", ABORT, 0               ; ( i*x -- )
+        movea.l #DS_START, a6                   ; Empty data stack
+        clr.w var_state                         ; Back to interpret mode
+        movea.w var_latest, a0                  ; a0 = newest header
+        move.b 2(a0), d0                        ; d0 = flags+len byte
+        andi.b #f_hidden, d0                    ; Check if we were compiling via hidden
+        beq.s +                                 ; No: nothing to roll back
+        move.w a0, var_here                     ; here, back to original header
+        move.w (a0), var_latest                 ; latest is link back to previous word
++       jmp QUIT                                ; Enter quit. no NEXT required
 
         DEFWORD "interpret", INTERPRET, 0       ; ( i*x -- j*x ) run each word in the TIB
 -       dc.w LIT, $20, WORD                     ; ( c-addr ) next word
-        dc.w DUP, CFETCH, ZBRANCH, ++           ; Length 0: end of line
-        dc.w FIND, QDUP, ZBRANCH, +             ; ( xt f | c-addr ) not found: try a number
-        dc.w DROP, EXECUTE, BRANCH, -           ; Found: run it (flag unused until step 5)
+        dc.w DUP, CFETCH, ZBRANCH, +++          ; Length 0: end of line
+        dc.w FIND, QDUP, ZBRANCH, ++            ; ( xt f | c-addr ) not found: try a number
+        dc.w ZEROLESS, STATE, FETCH, AND        ; ( xt compile? ) normal word and compiling
+        dc.w ZBRANCH, +                         ; No: execute it
+        dc.w COMMA, BRANCH, -                   ; Yes: compile its xt, next word
++       dc.w EXECUTE, BRANCH, -                 ; Execute it (immediate, or interpreting)
 +       dc.w NUMBER, ZBRANCH, ++                ; ( n | c-addr ) not a number: unknown
-        dc.w BRANCH, -                          ; Number: leave it on the stack
+        dc.w STATE, FETCH, ZBRANCH, -           ; Interpreting: leave n, next word
+        dc.w LIT, LIT, COMMA, COMMA             ; Compiling: append lit's xt, then n
+        dc.w BRANCH, -                          ; Next word
 +       dc.w DROP, EXIT                         ; Drop the empty c-addr; line done
 +       dc.w COUNT, TYPE                        ; Print the unknown word
         dc.w LIT, ' ', EMIT, LIT, '?', EMIT     ; then " ?"

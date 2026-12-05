@@ -57,8 +57,7 @@
 ;   a1 = write pointer, starts at here
 ;   d0 = name length, then scratch
 ;   d1 = address of the new header (becomes latest)
-        DEFCODE "create", CREATE, 0     ; ( -- )
-
+MakeHeader:
         ; 1. Get the name
         move.w d7, -(a6)                ; Save the caller's TOS (restored in step 8)
         moveq #$20, d7                  ; Make space delimiter
@@ -77,6 +76,7 @@
         ; 3. Link cell
         move.w var_latest, (a1)+        ; Link to previous newest header
         ; 4. Flags+len byte and name
+        or.b d3, (a0)                   ; Add flags to length byte (in WORD_BUF)
 -       move.b (a0)+, (a1)+             ; copy length and string into header
         dbra d0, -                      ; continue for entire length
         ; 5. Align the code field
@@ -85,13 +85,20 @@
         andi.w #$FFFE, d0               ; Clear bit 0: even code field to align
         movea.w d0, a1                  ; Copy and sign extend back to a1
         ; 6. Code field
-        move.w #op_jsr_absw, (a1)+      ; jsr abs.w opcode
-        move.w #DOVAR, (a1)+            ; jsr target: DOVAR
+        move.w #op_jsr_absw,  (a1)+     ; jsr abs.w opcode
+        move.w a2, (a1)+                ; jsr target: (a2, DOVAR or DOCOL)
         ; 7. Update the system variables
         move.w a1, var_here             ; var_here   = a1 (first body byte = xt+4)
         move.w d1, var_latest           ; var_latest = d1
         ; 8. Restore caller's TOS
         move.w (a6)+, d7                ; Refill TOS
+        rts
+
+
+        DEFCODE "create", CREATE, 0     ; ( -- )
+        lea DOVAR, a2                   ; Save DOVAR address for MakeHeader subroutine
+        moveq #0, d3                    ; No flags: visible at once
+        bsr MakeHeader
         NEXT
 
 CreateFail:

@@ -50,6 +50,7 @@ Approximate costs: NEXT 16 cycles; a colon call plus return about 106.
 | `a7` | return stack, shared with `jsr` and interrupts |
 | `a0` | word address after NEXT; scratch |
 | `a1`, `d0`-`d2` | scratch, free for primitives |
+| `a2`, `d3` | `MakeHeader` parameters: code field target, flags; otherwise unused |
 
 Other registers are not yet assigned.
 
@@ -124,6 +125,7 @@ Common words are machine code, not only a minimal eForth-style core: most of the
 | Memory | `@` `!` `c@` `c!` `+!` `cmove` `fill` |
 | I/O | `emit` `key` `type` `.` `.hex` `(.")` |
 | Outer interpreter | `accept` `word` `find` `number` `count` `depth` `abort` `rp0!` |
+| Compiler | `create` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` |
 
 Division is symmetric (truncates toward zero), as the 68000's `divs` does: `-7 2 /mod` gives remainder `-1`, quotient `-3`. Forth 2012 allows symmetric or floored; standard `fm/mod` (floored) and `sm/rem` (symmetric) can be added later for code that needs a specific one.
 
@@ -146,11 +148,30 @@ Interfaces (classic, as in jonesforth and most texts):
 | `count` | `( c-addr -- c-addr+1 u )` | Counted string to address and length. |
 | `type` | `( c-addr u -- )` | Send `u` bytes with `SerialPutc`. |
 | `depth` | `( -- n )` | Number of cells on the data stack before `depth` ran. |
-| `abort` | `( i*x -- )` | Empty the data stack, set `state` to 0, then enter `quit` (`jmp QUIT`, its code field; `quit` never exits, so the IP `DOCOL` saves is unused). |
+| `abort` | `( i*x -- )` | Empty the data stack, set `state` to 0, roll back an unfinished definition (see "Failed definitions"), then enter `quit` (`jmp QUIT`, its code field; `quit` never exits, so the IP `DOCOL` saves is unused). |
 | `rp0!` | `( -- ) ( R: i*x -- )` | Empty the return stack: `sp` = `RS_START`. Lets `quit`, a colon definition, reset the return stack itself. |
 | `(.")` | `( -- )` | Print the counted string stored inline in the thread after it, then continue at the next even address after the string. `quit` uses it for ` ok` and ` stack?`; step 6's `."` compiles it. In ROM threads, written with a macro: `dc.w PDOTQUOTE`, `dc.b` length and text, `align 2`. |
 
 `quit` empties the return stack with `rp0!`, sends CR LF (ending the line after an `abort`'s message), then loops: `accept` a line into the TIB, set `#tib` and `>in`, `interpret`, check the stack, print ` ok` and CR LF. Keeping the reset in `quit` (not only in `abort`) matches the standard split: `quit` clears the return stack and keeps the data stack, `abort` clears the data stack and calls `quit`. An unknown word prints the word and ` ?`, then `abort`s. After each line, a negative `depth` prints ` stack?` and `abort`s. Every reply ends in CR LF, so the next typed line starts at column 0. ` ok` is also what a future e4thcom plugin can wait for as flow control (see "Input").
+
+### Compiler
+
+`interpret` checks `state` for each word. A found word is compiled (its xt appended with `,`) when it is not immediate and `state` is true (`0< state @ and` on `find`'s flag), otherwise executed. A number is left on the stack while interpreting, and compiled as `lit` then the number while compiling.
+
+`create` and `:` share `MakeHeader` (`forth/dictionary.asm`): parse a name with `ParseWord`, round `here` up to even, write link, flags+len, name, pad and a 4-byte code field `jsr abs.w <target>` (`$4EB8`, target). Callers pass the code field target in `a2` and the flags in `d3`; `d7` is preserved. The flags are ORed into `WORD_BUF`'s length byte before the copy, so that byte is changed in passing. A name of 0 characters (end of line) or more than 31 (does not fit bits 4-0) prints ` name?` and `abort`s.
+
+- `create` `( -- )`: target `DOVAR`, no flags.
+- `:` `( -- )`: target `DOCOL`, `f_hidden`, then `state` = -1.
+- `;` `( -- )`, immediate: compile `exit`, clear `f_hidden` in `latest`'s flags+len byte, `state` = 0.
+- `immediate` `( -- )`: set `f_immediate` in `latest`'s flags+len byte.
+- `[` (immediate) and `]` set `state` to 0 and -1. -1 keeps `state @` a proper true flag.
+- `,` `( x -- )` and `c,` `( char -- )` store at `here` and advance it; `allot` `( n -- )` adds n; `align` rounds `here` up to even and `aligned` `( addr -- a-addr )` rounds an address (see "Alignment").
+
+### Failed definitions
+
+A definition that fails before `;` (unknown word, stack underflow, ` base?`, a CPU exception) is removed, so its header and partial body do not waste dictionary space. Every such error ends in `abort`, so `abort` does the cleanup: if `latest`'s header still has `f_hidden` set (only `:` sets it, and `;` clears it), it sets `here` back to that header's address and `latest` back to the header's link. The definition and everything compiled into it disappear. The header address is the old `here` rounded up to even, so after an odd `here` one pad byte stays allotted; the next `create` or `:` would add that pad anyway. An `abort` outside a definition finds `f_hidden` clear and changes nothing.
+
+Constraint: `f_hidden` on `latest` means "definition open". A word that hides finished words (`hide`, `smudge`) would make the next `abort` delete the newest one; such a word needs a separate open-definition marker (a variable holding the open header, set by `:` and cleared by `;`, or reserved bit 5).
 
 ### Constants and variables
 
@@ -193,4 +214,7 @@ Example: `1 0 /mod` prints `divide by 0 pc 0600`, and `$4afc $8000 ! $8000 execu
 
 ## Still open
 
-Nothing right now.
+- **`word`'s buffer is shared with the interpreter.** `word` always returns `WORD_BUF`, and `interpret` parses every following word into that same buffer, so a string from `word` is valid only until the interpreter parses the next word. Typed at the REPL, `32 word [ find .` searches for `find`, not `[`. Inside one definition (`create`, `:`, a future `'`) the name is used before anything else parses, so it works. Forth 2012 allows this (3.3.3.6: later uses of `WORD` may overwrite its region), but it surprises interactive testing. Options:
+  - keep it, and document it;
+  - give `interpret` and the internal callers (`ParseWord`) a private buffer, leaving `WORD_BUF` to user calls of `word`;
+  - add `parse-name` ( -- c-addr u ), which returns the name in place in the TIB, valid until the next line, and have `find` (or a `find-name`) take c-addr u, so names are not copied at all.
