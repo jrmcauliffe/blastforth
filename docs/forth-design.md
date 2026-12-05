@@ -102,7 +102,7 @@ The Forth side (`$FF8000-$FFFFFF`) is reachable by 16-bit cells and by absolute 
 
 | Range | Size | Use |
 |---|---|---|
-| `$FFFF00-$FFFFFF` | 256 B | system variables (`HERE`, `LATEST`, `STATE`, `BASE`, `>IN`, `#TIB`, ...) |
+| `$FFFF00-$FFFFFF` | 256 B | system variables (`DP`, `LATEST`, `STATE`, `BASE`, `>IN`, `#TIB`, ...) |
 | `$FFFC00-$FFFEFF` | 768 B | return stack: `a7` starts at `$FFFF00` (vector 0). Also holds `jsr` return addresses and interrupt frames (6 bytes each). |
 | `$FFFA00-$FFFBFF` | 512 B | data stack, 256 cells: `a6` starts at `$FFFC00` (second item; TOS is in `d7`) |
 | `$FFF900-$FFF97F` | 128 B | TIB (e4thcom sends at most 128 characters per line) |
@@ -125,7 +125,7 @@ Common words are machine code, not only a minimal eForth-style core: most of the
 | Memory | `@` `!` `c@` `c!` `+!` `cmove` `fill` |
 | I/O | `emit` `key` `type` `.` `.hex` `(.")` |
 | Outer interpreter | `accept` `word` `find` `number` `count` `depth` `abort` `rp0!` |
-| Compiler | `create` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` |
+| Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` |
 
 Division is symmetric (truncates toward zero), as the 68000's `divs` does: `-7 2 /mod` gives remainder `-1`, quotient `-3`. Forth 2012 allows symmetric or floored; standard `fm/mod` (floored) and `sm/rem` (symmetric) can be added later for code that needs a specific one.
 
@@ -165,6 +165,7 @@ Interfaces (classic, as in jonesforth and most texts):
 - `;` `( -- )`, immediate: compile `exit`, clear `f_hidden` in `latest`'s flags+len byte, `state` = 0.
 - `immediate` `( -- )`: set `f_immediate` in `latest`'s flags+len byte.
 - `[` (immediate) and `]` set `state` to 0 and -1. -1 keeps `state @` a proper true flag.
+- `here` `( -- addr )` pushes the next free dictionary byte, the value of `dp` (see "Constants and variables").
 - `,` `( x -- )` and `c,` `( char -- )` store at `here` and advance it; `allot` `( n -- )` adds n; `align` rounds `here` up to even and `aligned` `( addr -- a-addr )` rounds an address (see "Alignment").
 
 ### Failed definitions
@@ -189,7 +190,7 @@ System variables (cells, top of RAM, see "Memory map"):
 
 | Address | Variable | Boot value |
 |---|---|---|
-| `$FFFF00` | `here` | `$8000` (dictionary start, `$FF8000`) |
+| `$FFFF00` | `dp` | `$8000` (dictionary start, `$FF8000`) |
 | `$FFFF02` | `latest` | header of the last ROM word |
 | `$FFFF04` | `state` | 0 (interpreting) |
 | `$FFFF06` | `base` | 10 |
@@ -197,6 +198,8 @@ System variables (cells, top of RAM, see "Memory map"):
 | `$FFFF0A` | `#tib` | 0 |
 
 `tib` is a constant: `$F900` (`$FFF900`).
+
+`dp` (dictionary pointer) holds the next free dictionary byte; like the other system variables, the word `dp` pushes the variable's address. `here` is the standard `( -- addr )`, the pointer itself, so `here` and `dp @` give the same value. It is a primitive (push TOS, `move.w var_dp,d7`) rather than the thread `dp @`: the compiler words (`if`, `then`, `begin`, ...) call it constantly, and as a thread it would cost a `DOCOL`, `DOCON`, `@` and `EXIT` per call. The name `dp` follows fig-Forth and F83; Forth 2012 standardises only `here`.
 
 ## CPU exceptions
 
@@ -218,3 +221,4 @@ Example: `1 0 /mod` prints `divide by 0 pc 0600`, and `$4afc $8000 ! $8000 execu
   - keep it, and document it;
   - give `interpret` and the internal callers (`ParseWord`) a private buffer, leaving `WORD_BUF` to user calls of `word`;
   - add `parse-name` ( -- c-addr u ), which returns the name in place in the TIB, valid until the next line, and have `find` (or a `find-name`) take c-addr u, so names are not copied at all.
+- **No dictionary-full check.** Nothing stops `here` growing past `$FFF8FF` into the TIB (`$FFF900`) and the `WORD` buffer. Options: check in `MakeHeader` only (cheap, but `,`, `c,` and `allot` can still overrun), check in every word that advances `here`, or accept the risk.

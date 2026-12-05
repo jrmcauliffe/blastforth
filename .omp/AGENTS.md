@@ -1,7 +1,7 @@
 # blastforth
 
 A Forth system that runs on the Sega Mega Drive / Genesis, written in Motorola 68000 assembly.
-`blastforth.asm` builds the Forth kernel ROM, built up step by step per `docs/implementation-plan.md` (steps 1-4 done: a REPL over serial on port 2; next is step 5, the compiler). It only includes the source files: `md/` holds the Mega Drive hardware code (vectors, ROM header, VDP, boot, serial, interrupts), `forth/` the kernel (memory map, macros, inner interpreter, words grouped by topic, outer interpreter). `hello.asm` is the original Hello World reference: vector table, ROM header, VDP init, palette, font tiles, main loop.
+`blastforth.asm` builds the Forth kernel ROM, built up step by step per `docs/implementation-plan.md` (steps 1-5 done: a REPL over serial on port 2 that compiles colon definitions; next is step 6, growing the system in Forth). It only includes the source files: `md/` holds the Mega Drive hardware code (vectors, ROM header, VDP, boot, serial, interrupts), `forth/` the kernel (memory map, macros, inner interpreter, words grouped by topic, compiler, outer interpreter). `hello.asm` is the original Hello World reference: vector table, ROM header, VDP init, palette, font tiles, main loop.
 
 ## Toolchain
 

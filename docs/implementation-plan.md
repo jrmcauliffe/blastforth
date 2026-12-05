@@ -4,9 +4,9 @@ The order to build blastforth in. jonesforth is the guide for what comes first, 
 
 ## Open decisions
 
-Decided and recorded in `docs/forth-design.md`: the RAM memory map (Forth side), the header flag bits, lowercase names with exact-match `FIND`, the primitive set (common words in machine code, see "Primitives"), shipped words as ROM colon definitions, symmetric division, and absolute `branch` / `0branch` targets.
+Decided and recorded in `docs/forth-design.md`: the RAM memory map (Forth side), the header flag bits, lowercase names with exact-match `FIND`, the primitive set (common words in machine code, see "Primitives"), shipped words as ROM colon definitions, symmetric division, absolute `branch` / `0branch` targets, and the dictionary pointer `dp` with `here` returning its value.
 
-Nothing is open right now; new questions go in `docs/forth-design.md`, "Still open".
+Open questions are listed in `docs/forth-design.md`, "Still open"; new ones go there too.
 
 Record each decision in `docs/forth-design.md` when made.
 
@@ -22,7 +22,7 @@ Record each decision in `docs/forth-design.md` when made.
    4. `find`. Test: `dup` gives the `DUP` address and `-1`; an unknown name gives `0`.
    5. `number` and `.`. Test: `123`, `-5`, `$ff`, `%101`, a bad digit. *Done:* both in `blastforth.asm`, tested in BlastEm through the boot thread. `number`: decimal, `$`/`#`/`%` prefixes, `-`, upper and lower case, 16-bit wrap (`65536` gives 0); `12x`, `%2`, `-` and `$` fail with `c-addr 0`. `.`: bases 2, 8, 10, 16 and 36, `0`, `-32768`, `65535` prints `-1`. Later, `.` gained a `base` range check (2-36, else ` base?`, `base` back to 10, `abort`), tested at the REPL with bases 0, 1, 37, -1 and 266.
    6. `depth`, `abort`, `rp0!`, `(.")`, `interpret`, `quit`. Boot into `quit`; remove the boot thread and temporary words; the address-error handler jumps to `abort` instead of `halt`. Test: `2 3 + .` prints `5  ok`. *Done:* boot runs `abort`, which enters `quit`; `BT`, `two` and `halt` are gone; `CPU_AddressError` prints its message and jumps to `abort`. `accept` now echoes, so replies follow the input on the same line (`2 3 + . 5  ok`). Unknown words print `name ?`, underflow prints ` stack?`, both `abort`. Tested in BlastEm and on hardware. `.hex` stays as a non-standard debugging word.
-5. **Compiler.** `CREATE`, `,`, `[`, `]`, `:`, `;`, `IMMEDIATE`, `0BRANCH`. Once `: STAR 42 EMIT ;` works, most remaining work is in Forth. *Done:* `create`, `:`, `;`, `[`, `]`, `immediate` in `forth/compiler.asm` and `forth/dictionary.asm`, with `create` and `:` sharing `MakeHeader`; `interpret` compiles in compile mode (`lit n` for numbers, immediate words run); also `c,`, `align`, `aligned`, `allot`, and `abort` rolls back a failed definition. Tested in BlastEm: `: star 42 emit ; star` prints `*`, nested colon words, hidden while defining, `immediate`, rollback after an unknown word and after a CPU exception.
+5. **Compiler.** `CREATE`, `,`, `[`, `]`, `:`, `;`, `IMMEDIATE`, `0BRANCH`. Once `: STAR 42 EMIT ;` works, most remaining work is in Forth. *Done:* `create`, `:`, `;`, `[`, `]`, `immediate` in `forth/compiler.asm` and `forth/dictionary.asm`, with `create` and `:` sharing `MakeHeader`; `interpret` compiles in compile mode (`lit n` for numbers, immediate words run); also `c,`, `align`, `aligned`, `allot`, and `abort` rolls back a failed definition. Tested in BlastEm: `: star 42 emit ; star` prints `*`, nested colon words, hidden while defining, `immediate`, rollback after an unknown word and after a CPU exception. Also tested on hardware.
 6. **Grow the system.** Control structures, number printing, strings, `WORDS`. Words the system ships with go into ROM as `DEFWORD` threads, so the RAM dictionary stays free for user code (see "Primitives" in `docs/forth-design.md`). Move a word to machine code only when speed or hardware access needs it.
 7. **Mega Drive words.** Long-address access for VDP and I/O, a screen console, joypad, VBlank.
 
@@ -39,4 +39,4 @@ Each step ends with something testable. Until the REPL exists (step 4), check st
 - **Cells and address windows.** 16-bit cells, and `@`/`!` only reach ROM `$0000-$7FFF` and RAM `$FF8000-$FFFFFF`. Anything Forth touches by address must live in `$FF8000+`, so the memory map has to fit that. Hardware ports and the lower 32 KiB of RAM need long-address words.
 - **Cached TOS.** TOS lives in `d7`; every primitive must keep that invariant.
 - **Serial input and flow control.** No stdin. The serial receive buffer holds one byte. During `#include`, the `anyforth` plugin sends the next line once the target has been silent for ~100 ms, so a line that compiles silently for longer than that can lose input. A blastforth plugin can instead wait for a prompt such as ` ok`, as the noForth plugin does.
-- **ROM vs RAM dictionary.** Kernel headers in ROM cannot change. `LATEST` and `HERE` are RAM variables set at boot.
+- **ROM vs RAM dictionary.** Kernel headers in ROM cannot change. `LATEST` and `DP` are RAM variables set at boot.

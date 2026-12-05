@@ -36,7 +36,7 @@ CPU_EntryPoint:
         jsr  SerialPutString
 
         ; Forth system variables (see "Outer interpreter" in docs/forth-design.md)
-        move.w #DICT_START&$FFFF, var_here      ; Empty RAM dictionary: next free byte is $FF8000
+        move.w #DICT_START&$FFFF, var_dp        ; Empty RAM dictionary: next free byte is $FF8000
         move.w #rom_latest, var_latest          ; Search starts at the newest ROM header
         move.w #10, var_base                    ; Decimal
         clr.w  var_toin                         ; Parse from the start of the TIB
