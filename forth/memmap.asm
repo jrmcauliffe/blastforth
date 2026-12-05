@@ -16,7 +16,7 @@ RS_START                equ $00FFFF00   ; Return stack top: sp starts here (vect
 ; Forth system variables (see "Outer interpreter" in docs/forth-design.md).
 ; One cell each. Written sign-extended ($FFFFxxxx) so asl uses absolute
 ; short addressing: 2 bytes and 4 cycles less than absolute long.
-var_here                equ $FFFFFF00    ; Next free dictionary byte
+var_dp                  equ $FFFFFF00    ; Next free dictionary byte
 var_latest              equ $FFFFFF02    ; Header of the newest word
 var_state               equ $FFFFFF04    ; 0 = interpreting, else compiling
 var_base                equ $FFFFFF06    ; Number base for number and .

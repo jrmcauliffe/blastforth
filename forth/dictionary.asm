@@ -69,7 +69,7 @@ MakeHeader:
         cmpi.w #31, d0                  ; > 31?
         bhi.s CreateFail                ; Too large
         ; 2. Align here
-        move.w var_here, d1             ; Move here to d1
+        move.w var_dp, d1               ; Move here to d1
         addq.w #1, d1                   ; + 1 to round up
         andi.w #$FFFE, d1               ; Clear bit 0: even header to align
         movea.w d1, a1                  ; a1 = writepointer
@@ -88,7 +88,7 @@ MakeHeader:
         move.w #op_jsr_absw,  (a1)+     ; jsr abs.w opcode
         move.w a2, (a1)+                ; jsr target: (a2, DOVAR or DOCOL)
         ; 7. Update the system variables
-        move.w a1, var_here             ; var_here   = a1 (first body byte = xt+4)
+        move.w a1, var_dp               ; dp = a1 (first body byte = xt+4)
         move.w d1, var_latest           ; var_latest = d1
         ; 8. Restore caller's TOS
         move.w (a6)+, d7                ; Refill TOS
@@ -110,23 +110,28 @@ CreateFailMsg:
         dc.b " name?", 0                ; Zero-terminated for SerialPutString
         align 2                         ; Keep whatever follows even
 
+        DEFCODE "here", HERE, 0         ; ( -- addr ) next free dictionary byte
+        move.w d7, -(a6)                ; Push down TOS
+        move.w var_dp, d7               ; Put dictionary pointer on TOS
+        NEXT
+
         DEFCODE ",", COMMA, 0           ; ( x -- )
-        movea.w var_here, a1            ; Move here to a1
+        movea.w var_dp, a1              ; Move here to a1
         move.w d7, (a1)+                ; TOS to here
-        move.w a1, var_here             ; update here
+        move.w a1, var_dp               ; update here
         move.w (a6)+, d7                ; Refill TOS
         NEXT
 
         DEFCODE "c,", CCOMMA, 0         ; ( char -- )
-        movea.w var_here, a1            ; Move here to a1
+        movea.w var_dp, a1              ; Move here to a1
         move.b d7, (a1)+                ; TOS to here
-        move.w a1, var_here             ; update here
+        move.w a1, var_dp               ; update here
         move.w (a6)+, d7                ; Refill TOS
         NEXT
 
         DEFCODE "align", ALIGN, 0       ; ( -- )
-        addq.w #1, var_here             ; +1 to round up
-        andi.w #$FFFE, var_here         ; Clear bit 0: align here
+        addq.w #1, var_dp               ; +1 to round up
+        andi.w #$FFFE, var_dp           ; Clear bit 0: align here
         NEXT
 
         DEFCODE "aligned", ALIGNED, 0   ; ( addr -- a-addr )
@@ -135,6 +140,6 @@ CreateFailMsg:
         NEXT
 
         DEFCODE "allot", ALLOT, 0       ; ( n -- )
-        add.w d7, var_here              ; Advance here by n
+        add.w d7, var_dp                ; Advance here by n
         move.w (a6)+, d7                ; Refill TOS
         NEXT

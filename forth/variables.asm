@@ -4,7 +4,7 @@
 ; Constants that push the address of a system variable.
 ;==============================================================
 
-        DEFCONST "here", HERE, var_here         ; ( -- addr ) next free dictionary byte
+        DEFCONST "dp", DP, var_dp               ; ( -- addr ) next free dictionary byte
         DEFCONST "latest", LATEST, var_latest   ; ( -- addr ) newest header
         DEFCONST "state", STATE, var_state      ; ( -- addr ) 0 = interpreting
         DEFCONST "base", BASE, var_base         ; ( -- addr ) number base

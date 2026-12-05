@@ -13,7 +13,7 @@
         move.b 2(a0), d0                        ; d0 = flags+len byte
         andi.b #f_hidden, d0                    ; Check if we were compiling via hidden
         beq.s +                                 ; No: nothing to roll back
-        move.w a0, var_here                     ; here, back to original header
+        move.w a0, var_dp                       ; here, back to original header
         move.w (a0), var_latest                 ; latest is link back to previous word
 +       jmp QUIT                                ; Enter quit. no NEXT required
 

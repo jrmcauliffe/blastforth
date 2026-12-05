@@ -21,9 +21,9 @@
         NEXT
 
         DEFCODE ";", SEMICOLON, f_immediate     ; ( -- )
-        movea.w var_here, a1                    ; a1 = here
+        movea.w var_dp, a1                      ; a1 = here
         move.w #EXIT, (a1)+                     ; Compile exit to the thread's last cell
-        move.w a1, var_here                     ; Set here to next cell
+        move.w a1, var_dp                       ; Set here to next cell
         movea.w var_latest, a0                  ; Load header of word currently being defined
         andi.b #~f_hidden, 2(a0)                ; Clear only f_hidden ($BF mask): word becomes findable
         clr.w var_state                         ; Set state back to interpreting (False)
