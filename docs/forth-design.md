@@ -182,12 +182,12 @@ Words that compile other words (`forth/compiler.asm`). An xt is one cell, so com
 
 Two cheap checks, both ending in `abort`, which also removes the unfinished definition (see "Failed definitions"):
 
-- **Compile only.** `?comp` `( -- )` prints ` compile only` and `abort`s when `state` is 0. Each compile-only ROM colon word starts with it (one cell); `;` does the same test inline. Without it, a compile-only word typed while interpreting would write at `here` into no definition (Forth 2012 leaves this undefined). `'` and `compile,` stay usable while interpreting (`[ ' dup compile, ]`).
+- **Compile only.** `?comp` `( -- )` prints ` compile only` and `abort`s when `state` is 0. Each compile-only ROM colon word starts with it (one cell), or with a word that does (`while` with `if`, `repeat` with `again`), so the check runs before anything is compiled or parsed; `;` does the same test inline. Without it, a compile-only word typed while interpreting would write at `here` into no definition (Forth 2012 leaves this undefined). `'` and `compile,` stay usable while interpreting (`[ ' dup compile, ]`).
 - **Control structure balance.** `:` saves the low word of `a6` in `csp` (`$FFFF0C`, no Forth word), and `;` compares: a different data stack depth prints ` unbalanced?` and `abort`s. Catches a missing or extra `then`/`until`/`repeat` and anything else left on or taken off the stack while compiling (`: x [ 1 ] ;`). Not caught: a swapped kind of the same size (`begin ... then`); fig-Forth's pair tags would, but break definitions that reorder the control-flow stack with `swap`. The check runs at `;` only, so a stray `then` has already stored `here` at a bad address by then.
 
 ### Control structures
 
-Planned for step 6. `if`, `else`, `then`, `begin`, `until`, `again`, `while` and `repeat` are immediate ROM colon definitions (`DEFWORD`, `f_immediate`), each starting with `?comp`. They compile `branch` and `0branch` with absolute targets (see "Primitives"), so a target is just a `here` value. The data stack doubles as the control-flow stack while compiling, as Forth 2012 allows: a forward branch leaves an *orig*, the address of its still-empty target cell; a backward branch target leaves a *dest*, the `here` value at the loop start. The standard stack notation for these is `( C: ... )`.
+`if`, `else`, `then` (step 6.2), `begin`, `until`, `again`, `while` and `repeat` (step 6.3) are immediate ROM colon definitions (`DEFWORD`, `f_immediate`) in `forth/compiler.asm`, each starting with `?comp` or a word that runs it. They compile `branch` and `0branch` with absolute targets (see "Primitives"), so a target is just a `here` value. The data stack doubles as the control-flow stack while compiling, as Forth 2012 allows: a forward branch leaves an *orig*, the address of its still-empty target cell; a backward branch target leaves a *dest*, the `here` value at the loop start. The standard stack notation for these is `( C: ... )`.
 
 | Word | Control-flow stack | Compiles / does |
 |---|---|---|
@@ -197,12 +197,16 @@ Planned for step 6. `if`, `else`, `then`, `begin`, `until`, `again`, `while` and
 | `begin` | `( C: -- dest )` | nothing; dest = `here` |
 | `until` | `( C: dest -- )` | `0branch dest` |
 | `again` | `( C: dest -- )` | `branch dest` |
-| `while` | `( C: dest -- orig dest )` | as `if`, then swap so dest stays on top |
-| `repeat` | `( C: orig dest -- )` | as `again`, then resolve orig like `then` |
+| `while` | `( C: dest -- orig dest )` | thread `if swap`: as `if`, then dest back on top |
+| `repeat` | `( C: orig dest -- )` | thread `again then`: branch back to dest, then resolve orig |
 
 Example: `: abs dup 0< if negate then ;` compiles `dup 0< 0branch L negate` and then, at `L`, `exit`. `0branch` falls through to `negate` when the number is negative, and jumps over it to `L` otherwise.
 
-In ROM threads the compiled xts are pushed with `LIT` (`dc.w LIT, ZBRANCH, COMPILECOMMA`), not `postpone`, which parses its name from the input. Counted loops (`do`, `loop`, ...) need runtime primitives and are designed separately (see "Still open").
+With `else`: `: pm 0< if 45 else 43 then emit ;` compiles `0< 0branch A lit 45 branch B lit 43 emit exit`, with A the address of `lit 43` (the false part) and B the address of `emit`. `else` must append its `branch` and empty cell before resolving `if`'s orig; resolved first, a false flag would land on `else`'s `branch` and skip the false part too. `then` does not know whether its orig came from `if` or `else`.
+
+Loops: `: cd2 begin dup while dup . 1- repeat drop ;` compiles `dup 0branch O dup . 1- branch D drop exit`, with D the address of the first `dup` (the test) and O the address of `drop`. `repeat` must append its `branch D` before resolving the orig, so a false flag lands after the jump back; resolved first, it would land on `branch` and loop forever. `until` and `then` both consume one address but differ: `until` compiles a jump *to* it (a dest), `then` stores `here` *into* it (an orig). `while` and `repeat` are built from `if`, `swap`, `again` and `then`: called from a ROM thread, an immediate word simply runs.
+
+In ROM threads the compiled xt is pushed with `LIT` and appended with `,` (`dc.w LIT, ZBRANCH, COMMA`), not with `postpone`, which parses its name from the input. Counted loops (`do`, `loop`, ...) need runtime primitives and are designed separately (see "Still open").
 
 ### Failed definitions
 

@@ -98,3 +98,49 @@ SemicolonUnbalancedMsg:
         dc.w LIT, COMPILECOMMA, COMPILECOMMA    ; then compile, (appends xt when this runs)
         dc.w EXIT
 +       dc.w COMPILECOMMA, EXIT                 ; Immediate: compile its xt, so it runs later
+
+        DEFWORD "if", IF, f_immediate           ; ( C: -- orig ) ( x -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, ZBRANCH, COMMA                ; Append 0branch xt
+        dc.w HERE                               ; Push HERE onto the stack for then to grab
+        dc.w LIT, $0, COMMA                     ; Create an empty space for then to fill
+        dc.w EXIT
+
+        DEFWORD "then", THEN, f_immediate       ; ( C: orig -- ) ( -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w HERE, SWAP, STORE                  ; Store here into the orig cell
+        dc.w EXIT
+
+        DEFWORD "else", ELSE, f_immediate       ; ( C: orig1 -- orig2 ) ( -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, BRANCH, COMMA                 ; Append branch xt
+        dc.w HERE                               ; Push HERE onto the stack for then to grab
+        dc.w LIT, $0, COMMA                     ; Create an empty space for then to fill
+        dc.w SWAP                               ; Bring if's orig to the top
+        dc.w HERE, SWAP, STORE                  ; Store here into the orig cell
+        dc.w EXIT
+
+        DEFWORD "begin", BEGIN, f_immediate     ; ( C: -- dest ) ( -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w HERE                               ; Push HERE onto stack for until to grab
+        dc.w EXIT
+
+        DEFWORD "until", UNTIL, f_immediate     ; ( C: dest -- ) ( x -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, ZBRANCH, COMMA                ; 0branch appended
+        dc.w COMMA                              ; Get target from stack and append
+        dc.w EXIT
+
+        DEFWORD "again", AGAIN, f_immediate     ; ( C: dest -- ) ( -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, BRANCH, COMMA                 ; branch appended
+        dc.w COMMA                              ; Get target from stack and append
+        dc.w EXIT
+
+        DEFWORD "while", WHILE, f_immediate     ; ( C: dest -- orig dest ) ( x -- )
+        dc.w IF, SWAP                           ; QCOMP called by IF
+        dc.w EXIT
+
+        DEFWORD "repeat", REPEAT, f_immediate   ; ( C: orig dest -- ) ( -- )
+        dc.w AGAIN, THEN                        ; QCOMP called by AGAIN
+        dc.w EXIT
