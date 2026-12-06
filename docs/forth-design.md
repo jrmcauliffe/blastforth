@@ -126,6 +126,7 @@ Common words are machine code, not only a minimal eForth-style core: most of the
 | I/O | `emit` `key` `type` `.` `.hex` `(.")` |
 | Outer interpreter | `accept` `word` `find` `number` `count` `depth` `abort` `rp0!` |
 | Compiler | `create` `here` `,` `c,` `align` `aligned` `allot` `[` `]` `:` `;` `immediate` `compile,` `?comp` |
+| Counted loops | `(do)` `(?do)` `(loop)` `(+loop)` `i` `j` `leave` `unloop` |
 
 Division is symmetric (truncates toward zero), as the 68000's `divs` does: `-7 2 /mod` gives remainder `-1`, quotient `-3`. Forth 2012 allows symmetric or floored; standard `fm/mod` (floored) and `sm/rem` (symmetric) can be added later for code that needs a specific one.
 
@@ -206,7 +207,45 @@ With `else`: `: pm 0< if 45 else 43 then emit ;` compiles `0< 0branch A lit 45 b
 
 Loops: `: cd2 begin dup while dup . 1- repeat drop ;` compiles `dup 0branch O dup . 1- branch D drop exit`, with D the address of the first `dup` (the test) and O the address of `drop`. `repeat` must append its `branch D` before resolving the orig, so a false flag lands after the jump back; resolved first, it would land on `branch` and loop forever. `until` and `then` both consume one address but differ: `until` compiles a jump *to* it (a dest), `then` stores `here` *into* it (an orig). `while` and `repeat` are built from `if`, `swap`, `again` and `then`: called from a ROM thread, an immediate word simply runs.
 
-In ROM threads the compiled xt is pushed with `LIT` and appended with `,` (`dc.w LIT, ZBRANCH, COMMA`), not with `postpone`, which parses its name from the input. Counted loops (`do`, `loop`, ...) need runtime primitives and are designed separately (see "Still open").
+In ROM threads the compiled xt is pushed with `LIT` and appended with `,` (`dc.w LIT, ZBRANCH, COMMA`), not with `postpone`, which parses its name from the input.
+
+### Counted loops
+
+Done in step 6.4. The run-time primitives below are in `forth/loops.asm`, the compiling words in `forth/compiler.asm`. The exit address is a third return-stack item pushed by `(do)` (so `leave` and `?do` need no compile-time bookkeeping), and the index is stored biased so that `(loop)` and `(+loop)` detect the end with the 68000's overflow flag. Both stay internal to the loop words; changing them later does not affect code that uses loops.
+
+Return stack while a loop runs, 16-bit cells, top first:
+
+| Offset | Item |
+|---|---|
+| `0(sp)` | biased index: index − limit + `$8000` |
+| `2(sp)` | limit |
+| `4(sp)` | exit address: the thread cell just after the loop |
+| `6(sp)`, `8(sp)`, `10(sp)` | the same three for the next loop out |
+
+The bias: the stored value is `$8000` exactly when the index equals the limit, so a step that moves the index across the boundary between limit−1 and limit moves the stored value across `$7FFF`/`$8000`, a signed overflow (V flag). `(loop)` and `(+loop)` use the same test, add 1 or n and branch back unless V is set, and the crossing works in both directions: `0 10 do … -1 +loop` runs 10 down to 0. The real index is stored + limit − `$8000` (mod 2^16, − `$8000` is the same as + `$8000`), computed by `i` and `j`. Cost accepted: one extra instruction per `i`/`j`, six bytes of return stack per active loop.
+
+Run-time primitives (machine code, compiled by the words below; none immediate):
+
+- `(do)` `( limit start -- ) ( R: -- exit limit biased )`: the cell after it holds the exit address; push it (`(a5)+`, stepping the IP over the cell), the limit and start − limit + `$8000`, then refill TOS.
+- `(?do)` `( limit start -- ) ( R: -- loop-sys | )`: if start ≠ limit, branch to `(do)`'s code field with every register unchanged. Otherwise drop both and jump to the exit address in the next cell (like `branch`); nothing goes on the return stack. Without it, `0 0 do` runs 65536 times, as Forth 2012 specifies for `do`.
+- `(loop)` `( -- ) ( R: loop-sys -- | loop-sys )`: `addq.w #1` to `(sp)`. No overflow: jump back to the target in the next cell. Overflow: drop the three items, step over the cell, fall through to the exit.
+- `(+loop)` `( n -- ) ( R: loop-sys -- | loop-sys )`: as `(loop)`, adding n. n goes to `d0` and TOS is refilled *before* the add, because `move` clears V; the add is then directly followed by the `bvs`. Its branch-back and exit tail is a copy of `(loop)`'s rather than shared code (simpler to read, no `bra`); the two tails must be kept in step.
+- `i` `( -- n )`: `2(sp)` + `(sp)` − `$8000`. `j` `( -- n )`: the same from `8(sp)` and `6(sp)`. Both must be primitives: a colon word's `DOCOL` would push its own return address on top of the loop items.
+- `leave` `( -- ) ( R: loop-sys -- )`: load the IP from `4(sp)`, then drop the three items. The read must come first: memory below `sp` is free, and an interrupt can push its 6-byte frame there at any time.
+- `unloop` `( -- ) ( R: loop-sys -- )`: drop all three (`addq.l #6, sp`). Needed before `exit` inside a loop, once per enclosing loop.
+
+`leave`, `unloop`, `i` and `j` work only in the definition that contains the loop, not in a word it calls (that word's return address is on top); Forth 2012 has the same rule.
+
+Compiling words, immediate ROM colon words starting with `?comp`, the same shape as `while`/`repeat`:
+
+| Word | Control-flow stack | Compiles / does |
+|---|---|---|
+| `do` | `( C: -- orig dest )` | `(do)` and an empty cell for the exit address (orig), then dest = `here`, the loop body's start |
+| `?do` | `( C: -- orig dest )` | as `do`, with `(?do)` |
+| `loop` | `( C: orig dest -- )` | `(loop) dest`, then resolve orig to `here` like `then`: the exit address is just after the loop |
+| `+loop` | `( C: orig dest -- )` | as `loop`, with `(+loop)` |
+
+Example: `: ten 10 0 do i . loop ;` compiles `lit 10 lit 0 (do) X i . (loop) D exit`, with D the address of `i` and X the address of `exit` (checked in BlastEm by reading the thread back: X = `801E`, the `exit` cell; D = `8016`, the `i` cell).
 
 ### Failed definitions
 
@@ -263,4 +302,3 @@ Example: `1 0 /mod` prints `divide by 0 pc 0600`, and `$4afc $8000 ! $8000 execu
   - give `interpret` and the internal callers (`ParseWord`) a private buffer, leaving `WORD_BUF` to user calls of `word`;
   - add `parse-name` ( -- c-addr u ), which returns the name in place in the TIB, valid until the next line, and have `find` (or a `find-name`) take c-addr u, so names are not copied at all.
 - **No dictionary-full check.** Nothing stops `here` growing past `$FFF8FF` into the TIB (`$FFF900`) and the `WORD` buffer. Options: check in `MakeHeader` only (cheap, but `,`, `c,` and `allot` can still overrun), check in every word that advances `here`, or accept the risk.
-- **Counted loops.** `do`, `?do`, `loop`, `+loop`, `i`, `j`, `leave`, `unloop` need runtime primitives (`(do)`, `(loop)`, `(+loop)`) in machine code for speed, with index and limit on the return stack. To decide: how `leave` finds the loop's exit (a chain of forward references resolved by `loop`, or `(do)` pushing the exit address as a third return-stack item), and whether to keep limit and index as given or biased (`$8000` offset trick, so `(loop)` and `(+loop)` test the boundary crossing with one overflow check).

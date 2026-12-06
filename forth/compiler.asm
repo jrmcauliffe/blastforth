@@ -11,6 +11,9 @@
 ; Checks: compile-only words start with ?comp; : saves the
 ; data stack pointer in var_csp and ; compares it, catching an
 ; unresolved or extra control structure item.
+; Control structures: if else then, begin until again while
+; repeat, and the counted loop words do ?do loop +loop, which
+; compile the run-time primitives in forth/loops.asm.
 ;==============================================================
 
         DEFCODE "[", LBRACKET, f_immediate      ; ( -- )
@@ -143,4 +146,34 @@ SemicolonUnbalancedMsg:
 
         DEFWORD "repeat", REPEAT, f_immediate   ; ( C: orig dest -- ) ( -- )
         dc.w AGAIN, THEN                        ; QCOMP called by AGAIN
+        dc.w EXIT
+
+        DEFWORD "do", DO, f_immediate           ; ( C: -- orig dest ) ( limit start -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, PDO, COMMA                    ; Append (do) xt
+        dc.w HERE                               ; Orig: exit cell for loop to fill
+        dc.w LIT, $0, COMMA                     ; Create an empty space for loop to fill
+        dc.w HERE                               ; Dest: start of the loop body
+        dc.w EXIT
+
+        DEFWORD "?do", QDO, f_immediate         ; ( C: -- orig dest ) ( limit start -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, PQDO, COMMA                   ; Append (?do) xt
+        dc.w HERE                               ; Orig: exit cell for loop to fill
+        dc.w LIT, $0, COMMA                     ; Create an empty space for loop to fill
+        dc.w HERE                               ; Dest: start of the loop body
+        dc.w EXIT
+
+        DEFWORD "loop", LOOP, f_immediate       ; ( C: orig dest -- ) ( -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, PLOOP, COMMA                  ; Append (loop) xt
+        dc.w COMMA                              ; Append dest as (loop)'s target
+        dc.w THEN                               ; Exit cell filled with here
+        dc.w EXIT
+
+        DEFWORD "+loop", PLUSLOOP, f_immediate  ; ( C: orig dest -- ) ( n -- )
+        dc.w QCOMP                              ; Compile only
+        dc.w LIT, PPLUSLOOP, COMMA              ; Append (loop) xt
+        dc.w COMMA                              ; Append dest as (loop)'s target
+        dc.w THEN                               ; Exit cell filled with here
         dc.w EXIT
